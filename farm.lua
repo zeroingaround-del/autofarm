@@ -32961,234 +32961,150 @@ end
 run("part 2", part2)
 run("part 3", part3)
 -- ═══════════════════════════════════════════════════════════════════
--- ESP upgrades: health color, outline transparency, text size
--- Paste at end of file. No existing S.* keys modified.
+-- ESP Style auto-mount FIX
+-- Paste at end of file. Stops the old job, cleans up wrong mounts,
+-- re-mounts with correct detection.
 -- ═══════════════════════════════════════════════════════════════════
 do
+    -- Stop the old auto-mount job
+    Core.unschedule("esp style ui mount")
 
-    -- ── health → color (pure, uses P.Th theme colors) ─────────────
-    function S.espHealthColor(hum)
-        if not hum then return P.Th.green end
-        local h = hum.Health or 0
-        local max = hum.MaxHealth or 0
-        if max <= 0 then return P.Th.green end
-        if h <= 1 then return P.Th.red end       -- 1 heart or less
-        if h < 3 then return P.Th.orange end     -- 1 < h < 3
-        return P.Th.green                        -- 3+ or full
+    local function allHomes()
+        local homes = {}
+        if P.pg and P.pg.Parent then homes[#homes + 1] = P.pg end
+        local ok, cg = pcall(function() return game:GetService("CoreGui") end)
+        if ok and cg and cg.Parent ~= nil then homes[#homes + 1] = cg end
+        if gethui then
+            local ok2, h = pcall(gethui)
+            if ok2 and h and h ~= P.pg then homes[#homes + 1] = h end
+        end
+        return homes
     end
 
-    -- ── settings ──────────────────────────────────────────────────
-    S.espOutlineTransparency = S.espOutlineTransparency or 0
-    S.espTextSize            = S.espTextSize            or 14
-
-    -- ── _G.EspStyle.players hook ──────────────────────────────────
-    -- Claude reported F.espStep calls _G.EspStyle[key] every 0.1 s
-    -- and EspStyle.players was undefined. We define it here.
-    _G.EspStyle = _G.EspStyle or {}
-    _G.EspStyle.players = function(a, b)
-        local highlight, plr
-        if typeof(a) == "Instance" and a.ClassName == "Highlight" then
-            highlight, plr = a, b
-        elseif typeof(b) == "Instance" and b.ClassName == "Highlight" then
-            highlight, plr = b, a
+    -- Destroy any existing EspStyleCard (wrong or right)
+    for _, home in ipairs(allHomes()) do
+        for _, d in ipairs(_q.GetDescendants(home)) do
+            if d.Name == "EspStyleCard" then pcall(function() d:Destroy() end) end
         end
-        if not highlight then return end
-        if not plr then
-            local parent = highlight.Parent
-            if parent then plr = P.Plrs:GetPlayerFromCharacter(parent) end
-        end
-        if not plr then return end
-        local ch = plr.Character
-        local hum = ch and _q.FindFirstChildOfClass(ch, "Humanoid")
-        highlight.OutlineColor       = S.espHealthColor(hum)
-        highlight.OutlineTransparency = S.espOutlineTransparency
     end
 
-    -- ── player name labels (Option B — self-contained tick) ───────
-    local playerLabels = setmetatable({}, { __mode = "k" })
-
-    local function ensurePlayerLabel(model, plr)
-        local bg = playerLabels[model]
-        if bg and bg.Parent then return bg end
-        local head = _q.FindFirstChild(model, "Head")
-            or _q.FindFirstChild(model, "HumanoidRootPart")
-        if not head then return nil end
-        bg = Instance.new("BillboardGui")
-        bg.Name = "ScrapPlayerLabel"
-        bg.Size = UDim2.new(0, 140, 0, 22)
-        bg.StudsOffset = Vector3.new(0, 2.5, 0)
-        bg.AlwaysOnTop = true
-        bg.MaxDistance = 250
-        bg.Parent = head
-
-        local lbl = Instance.new("TextLabel")
-        lbl.Name = "Name"
-        lbl.Size = UDim2.fromScale(1, 1)
-        lbl.BackgroundTransparency = 1
-        lbl.TextColor3 = P.Th.white
-        lbl.TextStrokeTransparency = 0.5
-        lbl.Font = P.Th.Font
-        lbl.TextSize = S.espTextSize
-        lbl.TextXAlignment = Enum.TextXAlignment.Center
-        lbl.Text = plr.DisplayName
-        lbl.Parent = bg
-
-        playerLabels[model] = bg
-        return bg
-    end
-
-    Core.every("player esp labels", 0.15, function()
-        if not (P.espe and P.espe.players) then
-            for model, bg in pairs(playerLabels) do
-                if bg and bg.Parent then bg:Destroy() end
-                playerLabels[model] = nil
-            end
-            return
-        end
-        for model, bg in pairs(playerLabels) do
-            if not model or not model.Parent then
-                if bg and bg.Parent then bg:Destroy() end
-                playerLabels[model] = nil
+    -- Find the ESP page ScrollingFrame
+    local function findEspParent()
+        local screens, seen = {}, {}
+        local function add(g)
+            if g and not seen[g] and g.Parent then
+                seen[g] = true; screens[#screens + 1] = g
             end
         end
-        for _, plr in ipairs(P.Plrs:GetPlayers()) do
-            if plr ~= me and plr.Character then
-                local bg = ensurePlayerLabel(plr.Character, plr)
-                if bg then
-                    local lbl = _q.FindFirstChild(bg, "Name")
-                    if lbl then
-                        lbl.Text = plr.DisplayName
-                        lbl.TextSize = S.espTextSize
-                    end
+        -- Priority: _G.P2.ScreenGui (guaranteed main hub ScreenGui)
+        if _G.P2 and _G.P2.ScreenGui then add(_G.P2.ScreenGui) end
+        -- Known names across homes
+        for _, home in ipairs(allHomes()) do
+            for _, name in ipairs({ "ScrapsMediocreHub", "ScrapMasteryHub" }) do
+                local g = _q.FindFirstChild(home, name)
+                if g and _q.IsA(g, "ScreenGui") then add(g) end
+            end
+            for _, g in ipairs(_q.GetChildren(home)) do
+                if _q.IsA(g, "ScreenGui") and g.Name:lower():find("scrap", 1, true) then
+                    add(g)
                 end
             end
         end
-    end)
-
-    -- ── slider (self-contained, uses P.Th) ────────────────────────
-    local function mkSlider(parent, label, min, max, value, step, onChanged, order)
-        local row = Instance.new("Frame")
-        row.Size = UDim2.new(1, 0, 0, 48)
-        row.BackgroundTransparency = 1
-        row.LayoutOrder = order or 0
-        row.Parent = parent
-
-        local name = Instance.new("TextLabel")
-        name.Text = label .. ": " .. string.format("%.2f", value)
-        name.Size = UDim2.new(1, 0, 0, 20)
-        name.BackgroundTransparency = 1
-        name.TextColor3 = P.Th.white
-        name.Font = P.Th.Font
-        name.TextSize = 13
-        name.TextXAlignment = Enum.TextXAlignment.Left
-        name.Parent = row
-
-        local bar = Instance.new("Frame")
-        bar.Size = UDim2.new(1, 0, 0, 6)
-        bar.Position = UDim2.fromOffset(0, 28)
-        bar.BackgroundColor3 = P.Th.checkBg
-        bar.Parent = row
-        local bc = Instance.new("UICorner"); bc.CornerRadius = UDim.new(0, 3); bc.Parent = bar
-
-        local fill = Instance.new("Frame")
-        local rel0 = (value - min) / math.max(max - min, 1e-6)
-        fill.Size = UDim2.new(rel0, 0, 1, 0)
-        fill.BackgroundColor3 = P.Th.accent
-        fill.Parent = bar
-        local fc = Instance.new("UICorner"); fc.CornerRadius = UDim.new(0, 3); fc.Parent = fill
-
-        local input = Instance.new("TextButton")
-        input.Text = ""
-        input.Size = UDim2.new(1, 0, 1, 0)
-        input.BackgroundTransparency = 1
-        input.Parent = row
-
-        local dragging = false
-        local function set(mx)
-            local rel = math.clamp(
-                (mx - bar.AbsolutePosition.X) / math.max(bar.AbsoluteSize.X, 1), 0, 1)
-            local v = min + rel * (max - min)
-            if step and step > 0 then v = math.floor(v / step + 0.5) * step end
-            v = math.clamp(v, min, max)
-            fill.Size = UDim2.new(rel, 0, 1, 0)
-            name.Text = label .. ": " .. string.format("%.2f", v)
-            onChanged(v)
-        end
-        input.MouseButton1Down:Connect(function() dragging = true end)
-        input.MouseButton1Up:Connect(function() dragging = false end)
-        input.MouseMoved:Connect(function(x) if dragging then set(x) end end)
-        return row
-    end
-
-    -- ── ESP Style card ────────────────────────────────────────────
-    S.espStyleUIAutoMount = S.espStyleUIAutoMount ~= false
-
-    function S.buildEspStyleCard(parent)
-        if not (parent and parent.Parent) then return false end
-        local old = _q.FindFirstChild(parent, "EspStyleCard")
-        if old then old:Destroy() end
-
-        local card = Instance.new("Frame")
-        card.Name = "EspStyleCard"
-        card.Size = UDim2.new(1, -16, 0, 0)
-        card.AutomaticSize = Enum.AutomaticSize.Y
-        card.BackgroundColor3 = P.Th.checkBg
-        card.BorderSizePixel = 0
-        card.Parent = parent
-        local cc = Instance.new("UICorner"); cc.CornerRadius = UDim.new(0, 8); cc.Parent = card
-
-        local vl = Instance.new("UIListLayout")
-        vl.Padding = UDim.new(0, 4)
-        vl.SortOrder = Enum.SortOrder.LayoutOrder
-        vl.Parent = card
-        local pd = Instance.new("UIPadding")
-        pd.PaddingTop, pd.PaddingBottom = UDim.new(0, 8), UDim.new(0, 8)
-        pd.PaddingLeft, pd.PaddingRight = UDim.new(0, 8), UDim.new(0, 8)
-        pd.Parent = card
-
-        local header = Instance.new("TextLabel")
-        header.Text = "ESP Style"
-        header.Size = UDim2.new(1, 0, 0, 22)
-        header.BackgroundTransparency = 1
-        header.TextColor3 = P.Th.white
-        header.Font = P.Th.Font
-        header.TextSize = 14
-        header.TextXAlignment = Enum.TextXAlignment.Left
-        header.LayoutOrder = 1
-        header.Parent = card
-
-        mkSlider(card, "Outline transparency", 0, 1,
-            S.espOutlineTransparency, 0.01,
-            function(v) S.espOutlineTransparency = v end, 2)
-        mkSlider(card, "Text size", 8, 28,
-            S.espTextSize, 1,
-            function(v) S.espTextSize = v end, 3)
-
-        return true
-    end
-
-    if S.espStyleUIAutoMount then
-        Core.every("esp style ui mount", 1, function()
-            local pg = P.plr:FindFirstChild("PlayerGui")
-            if not pg then return end
-            for _, guiName in ipairs({ "ScrapsMediocreHub", "ScrapMasteryHub",
-                                       "ScrapFreeCam", "ScrapDistract" }) do
-                local gui = _q.FindFirstChild(pg, guiName)
-                if gui then
-                    local best
-                    for _, d in ipairs(_q.GetDescendants(gui)) do
-                        if _q.IsA(d, "ScrollingFrame") and d.Visible then best = d end
-                    end
-                    if best then
-                        local ok = pcall(S.buildEspStyleCard, best)
-                        if ok then
-                            Core.unschedule("esp style ui mount")
-                            return
+        -- Pass 1: ScrollingFrame containing ESP text
+        for _, screen in ipairs(screens) do
+            for _, d in ipairs(_q.GetDescendants(screen)) do
+                if _q.IsA(d, "ScrollingFrame") then
+                    for _, child in ipairs(_q.GetDescendants(d)) do
+                        if _q.IsA(child, "TextLabel") or _q.IsA(child, "TextButton") then
+                            local txt = tostring(child.Text or ""):lower()
+                            if txt:find("esp", 1, true) then return d end
                         end
                     end
                 end
             end
-        end, function() return S.espStyleUIAutoMount == true end)
+        end
+        -- Pass 2: any ScrollingFrame
+        for _, screen in ipairs(screens) do
+            for _, d in ipairs(_q.GetDescendants(screen)) do
+                if _q.IsA(d, "ScrollingFrame") then return d end
+            end
+        end
+        return nil
     end
 
+    -- Diagnostic: run S.debugEspMount() from console to see what was found
+    function S.debugEspMount()
+        print("════════ ESP MOUNT DIAGNOSTIC ════════")
+        print("_G.P2:", type(_G.P2), _G.P2 and type(_G.P2.ScreenGui))
+        if _G.P2 and _G.P2.ScreenGui then
+            print("  _G.P2.ScreenGui.Name:", _G.P2.ScreenGui.Name)
+        end
+        print("Homes:")
+        for _, home in ipairs(allHomes()) do
+            print("  " .. tostring(home.Name or home))
+            for _, g in ipairs(_q.GetChildren(home)) do
+                if _q.IsA(g, "ScreenGui") then
+                    local sfCount, sfWithEsp = 0, 0
+                    for _, d in ipairs(_q.GetDescendants(g)) do
+                        if _q.IsA(d, "ScrollingFrame") then
+                            sfCount += 1
+                            for _, child in ipairs(_q.GetDescendants(d)) do
+                                if _q.IsA(child, "TextLabel") or _q.IsA(child, "TextButton") then
+                                    local txt = tostring(child.Text or ""):lower()
+                                    if txt:find("esp", 1, true) then
+                                        sfWithEsp += 1; break
+                                    end
+                                end
+                            end
+                        end
+                    end
+                    print("    " .. g.Name .. " (ScrollingFrames=" .. sfCount
+                        .. ", withESP=" .. sfWithEsp .. ")")
+                end
+            end
+        end
+        local found = findEspParent()
+        if found then
+            print("FOUND PARENT:", found:GetFullName())
+        else
+            print("NO PARENT FOUND")
+        end
+        return found
+    end
+
+    -- Manual mount (call S.mountEspStyle() from console if auto fails)
+    function S.mountEspStyle(parent)
+        parent = parent or findEspParent()
+        if not parent then
+            Core.report("esp style mount", "no valid parent frame found")
+            return false
+        end
+        local ok, result = pcall(S.buildEspStyleCard, parent)
+        if ok and result then
+            print("[esp style] mounted into " .. parent:GetFullName())
+            return true
+        else
+            Core.report("esp style mount", "failed: " .. tostring(result))
+            return false
+        end
+    end
+
+    -- Auto-mount with correct return-value check and retry
+    local mounted = false
+    S.espStyleUIAutoMount = S.espStyleUIAutoMount ~= false
+    if S.espStyleUIAutoMount then
+        Core.every("esp style ui mount", 1, function()
+            if mounted then return end
+            local parent = findEspParent()
+            if not parent then return end
+            local ok, result = pcall(S.buildEspStyleCard, parent)
+            if ok and result then
+                mounted = true
+                Core.unschedule("esp style ui mount")
+                print("[esp style] auto-mounted into " .. parent:GetFullName())
+            else
+                Core.report("esp style mount", "buildEspStyleCard failed: " .. tostring(result))
+            end
+        end, function() return S.espStyleUIAutoMount == true end)
+    end
 end
