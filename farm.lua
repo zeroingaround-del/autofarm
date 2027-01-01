@@ -32960,295 +32960,235 @@ local function run(name, fn)
 end
 run("part 2", part2)
 run("part 3", part3)
--- shelly_filters.lua
--- Paste at the very end of hub_improved.txt, after: run("part 3", part3)
---
--- Why this re-acquires S, Core and P through _G.P1: the part1 block that defines
--- them is wrapped in do ... end, so those locals are out of scope at end of file.
--- Only _q, own and the rebound _G are visible here.
+-- ═══════════════════════════════════════════════════════════════════
+-- ESP upgrades: health color, outline transparency, text size
+-- Paste at end of file. No existing S.* keys modified.
+-- ═══════════════════════════════════════════════════════════════════
 do
-  local HUB = _G.P1 and _G or own
-  local P = HUB.P1
-  local S = type(P) == "table" and P.S
-  local Core = type(S) == "table" and S.Core
 
-  if Core and Core.every then
-    local Plrs, Http = game:GetService("Players"), game:GetService("HttpService")
-    local TH = P.Th
-    local MODE_EXTRACTORS = "*extractors" -- value stored in S.X.shellyTarget by the dropdown
-    local FOLDER = "Scrap's Mediocre Hub"
-    local FILE = FOLDER .. "/shelly_blacklist.json"
-    local NEAR_GEN = 10
-    local EXTRACT_WORDS = { "extract", "decode", "repair" }
-    local VEE_FLAGS = { "VeemoteActive", "VeeRemoteActive" }
-    local EXTRACTOR_TOONS = {
-      Brusha = true, Squirm = true, Shelly = true, Vee = true, Yatta = true, Glisten = true,
-      Boxten = true, Gourdy = true, Soulvester = true, Flyte = true, Gigi = true, Bobette = true,
-      Finn = true, Rodger = true, Eggson = true, Brightney = true, Connie = true,
-    }
-
-    S.shellyBlacklist = S.shellyBlacklist or {} -- [tostring(UserId)] = true
-    S.shellyWhy = {}                            -- [player name] = verdict from the last pick
-
-    local function report(where, err) Core.report("shelly " .. where, err) end
-
-    -- Blacklist persistence -------------------------------------------------
-
-    local function loadBlacklist()
-      if not (isfile and readfile and isfile(FILE)) then return end
-      local data = Http:JSONDecode(readfile(FILE))
-      local out = {}
-      for _, id in ipairs(type(data) == "table" and data.blocked or {}) do out[tostring(id)] = true end
-      S.shellyBlacklist = out
+    -- ── health → color (pure, uses P.Th theme colors) ─────────────
+    function S.espHealthColor(hum)
+        if not hum then return P.Th.green end
+        local h = hum.Health or 0
+        local max = hum.MaxHealth or 0
+        if max <= 0 then return P.Th.green end
+        if h <= 1 then return P.Th.red end       -- 1 heart or less
+        if h < 3 then return P.Th.orange end     -- 1 < h < 3
+        return P.Th.green                        -- 3+ or full
     end
 
-    local function saveBlacklist()
-      if not writefile then return end
-      local ids = {}
-      for id in pairs(S.shellyBlacklist) do ids[#ids + 1] = tonumber(id) end
-      table.sort(ids)
-      if makefolder and isfolder and not isfolder(FOLDER) then makefolder(FOLDER) end
-      writefile(FILE, Http:JSONEncode({ blocked = ids }))
-    end
+    -- ── settings ──────────────────────────────────────────────────
+    S.espOutlineTransparency = S.espOutlineTransparency or 0
+    S.espTextSize            = S.espTextSize            or 14
 
-    do
-      local ok, err = pcall(loadBlacklist)
-      if not ok then report("blacklist load", err) end
-    end
-
-    -- Detection -------------------------------------------------------------
-
-    local gens, gensAt = {}, -1
-    local function generators()
-      if os.clock() - gensAt > 1 then
-        gensAt = os.clock()
-        local ok, list = pcall(P.gcrg)
-        gens = ok and type(list) == "table" and list or {}
-      end
-      return gens
-    end
-
-    -- First hit wins: the game's own Decoding link (what shelly() already trusts),
-    -- then CurrentlyDecoding, then animation names, then proximity to a generator.
-    local function extracting(char, name)
-      local link = _q.FindFirstChild(char, "Decoding")
-      if link and _q.IsA(link, "ValueBase") and link.Value ~= nil then return true end
-
-      local info = _q.FindFirstChild(workspace, "Info")
-      local who = info and _q.FindFirstChild(info, "CurrentlyDecoding")
-      if who and _q.IsA(who, "StringValue") and who.Value == name then return true end
-
-      local hum = _q.FindFirstChildOfClass(char, "Humanoid")
-      local animator = hum and _q.FindFirstChildOfClass(hum, "Animator")
-      for _, track in ipairs(animator and animator:GetPlayingAnimationTracks() or {}) do
-        local label = ((track.Name or "") .. " " .. (track.Animation and track.Animation.Name or "")):lower()
-        for _, word in ipairs(EXTRACT_WORDS) do
-          if label:find(word, 1, true) then return true end
+    -- ── _G.EspStyle.players hook ──────────────────────────────────
+    -- Claude reported F.espStep calls _G.EspStyle[key] every 0.1 s
+    -- and EspStyle.players was undefined. We define it here.
+    _G.EspStyle = _G.EspStyle or {}
+    _G.EspStyle.players = function(a, b)
+        local highlight, plr
+        if typeof(a) == "Instance" and a.ClassName == "Highlight" then
+            highlight, plr = a, b
+        elseif typeof(b) == "Instance" and b.ClassName == "Highlight" then
+            highlight, plr = b, a
         end
-      end
-
-      local root = _q.FindFirstChild(char, "HumanoidRootPart")
-      if root then
-        for _, g in ipairs(generators()) do
-          if g.gen and g.gen.Parent and (root.Position - _q.GetPivot(g.gen).Position).Magnitude <= NEAR_GEN then
-            return true
-          end
+        if not highlight then return end
+        if not plr then
+            local parent = highlight.Parent
+            if parent then plr = P.Plrs:GetPlayerFromCharacter(parent) end
         end
-      end
-      return false
+        if not plr then return end
+        local ch = plr.Character
+        local hum = ch and _q.FindFirstChildOfClass(ch, "Humanoid")
+        highlight.OutlineColor       = S.espHealthColor(hum)
+        highlight.OutlineTransparency = S.espOutlineTransparency
     end
 
-    local function extractorToon(name)
-      local shown, real, pending = HUB.EffToon(name)
-      return EXTRACTOR_TOONS[shown or ""] == true or (pending == true and EXTRACTOR_TOONS[real or ""] == true)
+    -- ── player name labels (Option B — self-contained tick) ───────
+    local playerLabels = setmetatable({}, { __mode = "k" })
+
+    local function ensurePlayerLabel(model, plr)
+        local bg = playerLabels[model]
+        if bg and bg.Parent then return bg end
+        local head = _q.FindFirstChild(model, "Head")
+            or _q.FindFirstChild(model, "HumanoidRootPart")
+        if not head then return nil end
+        bg = Instance.new("BillboardGui")
+        bg.Name = "ScrapPlayerLabel"
+        bg.Size = UDim2.new(0, 140, 0, 22)
+        bg.StudsOffset = Vector3.new(0, 2.5, 0)
+        bg.AlwaysOnTop = true
+        bg.MaxDistance = 250
+        bg.Parent = head
+
+        local lbl = Instance.new("TextLabel")
+        lbl.Name = "Name"
+        lbl.Size = UDim2.fromScale(1, 1)
+        lbl.BackgroundTransparency = 1
+        lbl.TextColor3 = P.Th.white
+        lbl.TextStrokeTransparency = 0.5
+        lbl.Font = P.Th.Font
+        lbl.TextSize = S.espTextSize
+        lbl.TextXAlignment = Enum.TextXAlignment.Center
+        lbl.Text = plr.DisplayName
+        lbl.Parent = bg
+
+        playerLabels[model] = bg
+        return bg
     end
 
-    local function flagOn(holder, flag)
-      if not holder then return false end
-      if _q.GetAttribute(holder, flag) == true then return true end
-      local v = _q.FindFirstChild(holder, flag)
-      return v ~= nil and _q.IsA(v, "BoolValue") and v.Value == true
-    end
-
-    -- True only while the buff is in effect. Equipped-but-idle, on cooldown, or
-    -- unreadable all come back false, which means the boost is allowed.
-    local function veemoteActive(char, player)
-      local bag = _q.FindFirstChild(char, "Trinkets")
-      for _, slot in ipairs(bag and { "Trinket1", "Trinket2" } or {}) do
-        local t = _q.FindFirstChild(bag, slot)
-        if t and _q.IsA(t, "StringValue") and t.Value == "VeeRemote" then
-          local live = _q.FindFirstChild(t, "Active")
-          if live and _q.IsA(live, "BoolValue") then return live.Value == true end
+    Core.every("player esp labels", 0.15, function()
+        if not (P.espe and P.espe.players) then
+            for model, bg in pairs(playerLabels) do
+                if bg and bg.Parent then bg:Destroy() end
+                playerLabels[model] = nil
+            end
+            return
         end
-      end
-      local stats = _q.FindFirstChild(char, "Stats")
-      for _, flag in ipairs(VEE_FLAGS) do
-        if flagOn(char, flag) or flagOn(stats, flag) or flagOn(player, flag) then return true end
-      end
-      return false
-    end
-
-    local function verdict(c, extractorsOnly)
-      local player = Plrs:FindFirstChild(c.name)
-      if player and S.shellyBlacklist[tostring(player.UserId)] then return false, "blacklisted" end
-
-      local okV, vee = pcall(veemoteActive, c.char, player)
-      if not okV then report("veemote check", vee) elseif vee then return false, "veemote active" end
-
-      if extractorsOnly then
-        local okT, qualifies = pcall(extractorToon, c.name)
-        if not okT then report("toon check", qualifies) end
-        if not (okT and qualifies) then return false, "not an extractor toon" end
-        local okE, busy = pcall(extracting, c.char, c.name)
-        if not okE then report("extraction check", busy) end
-        if not (okE and busy) then return false, "not extracting" end
-      end
-      return true
-    end
-
-    -- Hook: wrap the existing picker, so the existing 0.3 s "ability" loop keeps
-    -- firing AbilityEvent exactly once per boost. A player picked by name is an
-    -- explicit choice and bypasses both filters.
-    local function wrap(G)
-      local original = G.shellyPick
-      G.shellyPick = function(list, wanted, last)
-        if wanted ~= "" and wanted ~= MODE_EXTRACTORS then return original(list, wanted, last) end
-        local only = wanted == MODE_EXTRACTORS
-        table.clear(S.shellyWhy)
-        local kept = {}
-        for _, c in ipairs(list) do
-          local okCall, ok, why = pcall(verdict, c, only)
-          if not okCall then report("verdict", ok); ok, why = true, nil end
-          S.shellyWhy[c.name] = ok and "ok" or why
-          if ok then kept[#kept + 1] = c end
+        for model, bg in pairs(playerLabels) do
+            if not model or not model.Parent then
+                if bg and bg.Parent then bg:Destroy() end
+                playerLabels[model] = nil
+            end
         end
-        if #kept == 0 and #list > 0 then
-          return nil, only and "no extractor to boost" or "everybody is filtered out"
+        for _, plr in ipairs(P.Plrs:GetPlayers()) do
+            if plr ~= me and plr.Character then
+                local bg = ensurePlayerLabel(plr.Character, plr)
+                if bg then
+                    local lbl = _q.FindFirstChild(bg, "Name")
+                    if lbl then
+                        lbl.Text = plr.DisplayName
+                        lbl.TextSize = S.espTextSize
+                    end
+                end
+            end
         end
-        return original(kept, "", last)
-      end
-      G.shellyWrapped = true
-    end
-
-    -- S.extras (the G table) is created inside part 3, after this block runs.
-    Core.every("shelly filter install", 0.25, function()
-      local ok, err = pcall(function()
-        local G = S.extras
-        if type(G) ~= "table" or type(G.shellyPick) ~= "function" then return end
-        Core.unschedule("shelly filter install")
-        if not G.shellyWrapped then wrap(G) end
-      end)
-      if not ok then report("install", err) end
     end)
 
-    -- Blacklist UI ----------------------------------------------------------
+    -- ── slider (self-contained, uses P.Th) ────────────────────────
+    local function mkSlider(parent, label, min, max, value, step, onChanged, order)
+        local row = Instance.new("Frame")
+        row.Size = UDim2.new(1, 0, 0, 48)
+        row.BackgroundTransparency = 1
+        row.LayoutOrder = order or 0
+        row.Parent = parent
 
-    local function make(class, props, parent, corner)
-      local o = Instance.new(class)
-      for k, v in pairs(props) do o[k] = v end
-      if _q.IsA(o, "GuiObject") then o.BorderSizePixel = 0 end
-      if corner then
-        local c = Instance.new("UICorner")
-        c.CornerRadius = UDim.new(0, corner)
-        c.Parent = o
-      end
-      o.Parent = parent
-      return o
+        local name = Instance.new("TextLabel")
+        name.Text = label .. ": " .. string.format("%.2f", value)
+        name.Size = UDim2.new(1, 0, 0, 20)
+        name.BackgroundTransparency = 1
+        name.TextColor3 = P.Th.white
+        name.Font = P.Th.Font
+        name.TextSize = 13
+        name.TextXAlignment = Enum.TextXAlignment.Left
+        name.Parent = row
+
+        local bar = Instance.new("Frame")
+        bar.Size = UDim2.new(1, 0, 0, 6)
+        bar.Position = UDim2.fromOffset(0, 28)
+        bar.BackgroundColor3 = P.Th.checkBg
+        bar.Parent = row
+        local bc = Instance.new("UICorner"); bc.CornerRadius = UDim.new(0, 3); bc.Parent = bar
+
+        local fill = Instance.new("Frame")
+        local rel0 = (value - min) / math.max(max - min, 1e-6)
+        fill.Size = UDim2.new(rel0, 0, 1, 0)
+        fill.BackgroundColor3 = P.Th.accent
+        fill.Parent = bar
+        local fc = Instance.new("UICorner"); fc.CornerRadius = UDim.new(0, 3); fc.Parent = fill
+
+        local input = Instance.new("TextButton")
+        input.Text = ""
+        input.Size = UDim2.new(1, 0, 1, 0)
+        input.BackgroundTransparency = 1
+        input.Parent = row
+
+        local dragging = false
+        local function set(mx)
+            local rel = math.clamp(
+                (mx - bar.AbsolutePosition.X) / math.max(bar.AbsoluteSize.X, 1), 0, 1)
+            local v = min + rel * (max - min)
+            if step and step > 0 then v = math.floor(v / step + 0.5) * step end
+            v = math.clamp(v, min, max)
+            fill.Size = UDim2.new(rel, 0, 1, 0)
+            name.Text = label .. ": " .. string.format("%.2f", v)
+            onChanged(v)
+        end
+        input.MouseButton1Down:Connect(function() dragging = true end)
+        input.MouseButton1Up:Connect(function() dragging = false end)
+        input.MouseMoved:Connect(function(x) if dragging then set(x) end end)
+        return row
     end
 
-    local function buildUI(anchor)
-      local parent = anchor.Parent
-      local old = _q.FindFirstChild(parent, "ShellyBlacklist")
-      if old then old:Destroy() end
+    -- ── ESP Style card ────────────────────────────────────────────
+    S.espStyleUIAutoMount = S.espStyleUIAutoMount ~= false
 
-      local order = 0
-      for _, c in ipairs(_q.GetChildren(parent)) do
-        if _q.IsA(c, "GuiObject") then order = math.max(order, c.LayoutOrder) end
-      end
+    function S.buildEspStyleCard(parent)
+        if not (parent and parent.Parent) then return false end
+        local old = _q.FindFirstChild(parent, "EspStyleCard")
+        if old then old:Destroy() end
 
-      local box = make("Frame", { Name = "ShellyBlacklist", Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y,
-        BackgroundTransparency = 1, LayoutOrder = order + 1 }, parent)
-      make("UIListLayout", { Padding = UDim.new(0, 3), SortOrder = Enum.SortOrder.LayoutOrder }, box)
+        local card = Instance.new("Frame")
+        card.Name = "EspStyleCard"
+        card.Size = UDim2.new(1, -16, 0, 0)
+        card.AutomaticSize = Enum.AutomaticSize.Y
+        card.BackgroundColor3 = P.Th.checkBg
+        card.BorderSizePixel = 0
+        card.Parent = parent
+        local cc = Instance.new("UICorner"); cc.CornerRadius = UDim.new(0, 8); cc.Parent = card
 
-      local head = make("TextButton", { Name = "Head", Size = UDim2.new(1, 0, 0, 34), LayoutOrder = 1, AutoButtonColor = false,
-        BackgroundColor3 = TH.checkBg, Text = "" }, box, 8)
-      local title = make("TextLabel", { BackgroundTransparency = 1, Position = UDim2.fromOffset(12, 0), Size = UDim2.new(1, -24, 1, 0),
-        Font = TH.Font, TextSize = 14, TextXAlignment = Enum.TextXAlignment.Left, TextColor3 = TH.white, Text = "" }, head)
-      local rows = make("Frame", { Name = "Rows", Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y,
-        BackgroundTransparency = 1, LayoutOrder = 2, Visible = false }, box)
-      make("UIListLayout", { Padding = UDim.new(0, 3), SortOrder = Enum.SortOrder.LayoutOrder }, rows)
+        local vl = Instance.new("UIListLayout")
+        vl.Padding = UDim.new(0, 4)
+        vl.SortOrder = Enum.SortOrder.LayoutOrder
+        vl.Parent = card
+        local pd = Instance.new("UIPadding")
+        pd.PaddingTop, pd.PaddingBottom = UDim.new(0, 8), UDim.new(0, 8)
+        pd.PaddingLeft, pd.PaddingRight = UDim.new(0, 8), UDim.new(0, 8)
+        pd.Parent = card
 
-      local function setTitle()
-        local n = 0
-        for _ in pairs(S.shellyBlacklist) do n += 1 end
-        title.Text = n > 0 and ("Shelly Blacklist (" .. n .. ")") or "Shelly Blacklist"
-        title.TextColor3 = n > 0 and TH.orange or TH.white
-      end
+        local header = Instance.new("TextLabel")
+        header.Text = "ESP Style"
+        header.Size = UDim2.new(1, 0, 0, 22)
+        header.BackgroundTransparency = 1
+        header.TextColor3 = P.Th.white
+        header.Font = P.Th.Font
+        header.TextSize = 14
+        header.TextXAlignment = Enum.TextXAlignment.Left
+        header.LayoutOrder = 1
+        header.Parent = card
 
-      local function refresh(leaving)
-        for _, c in ipairs(_q.GetChildren(rows)) do
-          if _q.IsA(c, "GuiObject") then c:Destroy() end
-        end
-        local others = {}
-        for _, pl in ipairs(Plrs:GetPlayers()) do
-          if pl ~= P.plr and pl ~= leaving then others[#others + 1] = pl end
-        end
-        table.sort(others, function(a, b) return a.DisplayName:lower() < b.DisplayName:lower() end)
+        mkSlider(card, "Outline transparency", 0, 1,
+            S.espOutlineTransparency, 0.01,
+            function(v) S.espOutlineTransparency = v end, 2)
+        mkSlider(card, "Text size", 8, 28,
+            S.espTextSize, 1,
+            function(v) S.espTextSize = v end, 3)
 
-        if #others == 0 then
-          make("TextLabel", { Name = "Empty", LayoutOrder = 1, Size = UDim2.new(1, 0, 0, 30), BackgroundTransparency = 1, Font = TH.Font,
-            TextSize = 13, TextColor3 = TH.mgray, Text = "No other players" }, rows)
-        end
-        for i, pl in ipairs(others) do
-          local key = tostring(pl.UserId)
-          local row = make("TextButton", { Name = "Row", LayoutOrder = i, Size = UDim2.new(1, 0, 0, 30), AutoButtonColor = false,
-            BackgroundColor3 = TH.checkBg, BackgroundTransparency = 0.35, Text = "" }, rows, 8)
-          make("TextLabel", { BackgroundTransparency = 1, Position = UDim2.fromOffset(12, 0), Size = UDim2.new(1, -100, 1, 0), Font = TH.Font,
-            TextSize = 13, TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd, TextColor3 = TH.lgray,
-            Text = ("%s (@%s)"):format(pl.DisplayName, pl.Name) }, row)
-          local tag = make("TextLabel", { Name = "Tag", AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -12, 0, 0),
-            Size = UDim2.fromOffset(76, 30), BackgroundTransparency = 1, Font = TH.Font, TextSize = 12, TextXAlignment = Enum.TextXAlignment.Right,
-            TextColor3 = TH.red, Text = S.shellyBlacklist[key] and "SKIPPED" or "" }, row)
-          row.Activated:Connect(function()
-            if S.shellyBlacklist[key] then S.shellyBlacklist[key] = nil else S.shellyBlacklist[key] = true end
-            tag.Text = S.shellyBlacklist[key] and "SKIPPED" or ""
-            setTitle()
-            local ok, err = pcall(saveBlacklist)
-            if not ok then report("blacklist save", err) end
-          end)
-        end
-        setTitle()
-      end
-
-      head.Activated:Connect(function() rows.Visible = not rows.Visible end)
-
-      local function safeRefresh(leaving)
-        local ok, err = pcall(refresh, leaving)
-        if not ok then report("blacklist refresh", err) end
-      end
-      Core.root:connect(Plrs.PlayerAdded, function() safeRefresh() end)
-      Core.root:connect(Plrs.PlayerRemoving, function(leaving) safeRefresh(leaving) end)
-      safeRefresh()
+        return true
     end
 
-    -- The dropdown is built by S.extraUI in part 2, also after this block runs.
-    local tries = 0
-    Core.every("shelly blacklist mount", 0.5, function()
-      local ok, err = pcall(function()
-        tries += 1
-        local ui = type(HUB.P2) == "table" and HUB.P2.ScreenGui
-        local anchor = ui and ui.Parent and _q.FindFirstChild(ui, "Drop_ShellyBoosts", true)
-        if not anchor then
-          if tries >= 120 then
-            Core.unschedule("shelly blacklist mount")
-            error("Drop_ShellyBoosts never appeared in 60 s")
-          end
-          return
-        end
-        Core.unschedule("shelly blacklist mount")
-        buildUI(anchor)
-      end)
-      if not ok then report("mount", err) end
-    end)
-  end
+    if S.espStyleUIAutoMount then
+        Core.every("esp style ui mount", 1, function()
+            local pg = P.plr:FindFirstChild("PlayerGui")
+            if not pg then return end
+            for _, guiName in ipairs({ "ScrapsMediocreHub", "ScrapMasteryHub",
+                                       "ScrapFreeCam", "ScrapDistract" }) do
+                local gui = _q.FindFirstChild(pg, guiName)
+                if gui then
+                    local best
+                    for _, d in ipairs(_q.GetDescendants(gui)) do
+                        if _q.IsA(d, "ScrollingFrame") and d.Visible then best = d end
+                    end
+                    if best then
+                        local ok = pcall(S.buildEspStyleCard, best)
+                        if ok then
+                            Core.unschedule("esp style ui mount")
+                            return
+                        end
+                    end
+                end
+            end
+        end, function() return S.espStyleUIAutoMount == true end)
+    end
+
 end
